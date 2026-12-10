@@ -1,0 +1,46 @@
+name: Backend, SQL & Python ML Checks
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "supabase/**"
+      - "ml/**"
+      - ".github/workflows/backend-check.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "supabase/**"
+      - "ml/**"
+  workflow_dispatch:
+
+jobs:
+  check-ml-and-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile and test Python ML pipeline
+        run: |
+          python3 -m py_compile ml/pipeline.py ml/train.py ml/evaluate.py ml/predict.py ml/api.py
+          python3 -m unittest discover -s ml/tests -v
+
+      - name: Verify Supabase SQL migrations and Edge Functions exist
+        run: |
+          test -f supabase/migrations/001_initial_schema.sql
+          test -f supabase/migrations/002_complete_platform_schema.sql
+          test -f supabase/functions/analyze-news/index.ts
+          test -f supabase/functions/ai-assistant/index.ts
+          test -f supabase/functions/health-check/index.ts
+          test -f supabase/tests/rls_verification.sql
+
+      - name: Verify no service role or Gemini secrets leaked to client templates
+        run: |
+          ! grep -E '^(SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY)=' .env.example
+          ! grep -E '^(VITE_GEMINI_API_KEY|SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY)=' web/.env.example

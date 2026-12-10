@@ -1,0 +1,6 @@
+{
+  "name": "Fake News Detector",
+  "description": "AI-powered news verification and misinformation detector combining Gemini analysis, machine learning signals, evidence tracking, and regional reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

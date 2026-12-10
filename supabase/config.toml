@@ -1,0 +1,39 @@
+# Supabase Local & CLI Project Configuration
+project_id = "fake-news-detector"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+enable_signup = true
+site_url = "fakenewsdetector://auth-callback"
+additional_redirect_urls = [
+  "fakenewsdetector://auth-callback",
+  "http://localhost:5173"
+]
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+# Set to false for instant email/password sign-up without waiting for a confirmation link
+enable_confirmations = false
+
+[storage]
+enabled = true
+file_size_limit = "5MiB"
+
+[functions.analyze-news]
+verify_jwt = false
+
+[functions.ai-assistant]
+verify_jwt = false
+
+[functions.health-check]
+verify_jwt = false
