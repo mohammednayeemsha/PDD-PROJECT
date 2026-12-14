@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: enterprise-qa-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   ANDROID_PACKAGE: com.aistudio.fakenewsdetector.vtxqkr
