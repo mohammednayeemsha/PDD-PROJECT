@@ -203,24 +203,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Semgrep SAST
-        uses: semgrep/semgrep-action@v1
-        with:
-          config: p/security-audit
+      - name: Install Semgrep CLI
+        run: python -m pip install --upgrade semgrep
+      - name: Run Semgrep security audit
+        run: semgrep scan --config p/security-audit --severity ERROR --json --output semgrep-results.json
         continue-on-error: true
-      - name: Gitleaks secret scan
+      - name: Run Gitleaks secret scan
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
-      - name: Trivy filesystem scan
+      - name: Run Trivy high and critical filesystem scan
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: fs
           scan-ref: .
-          format: table
+          format: json
+          output: trivy-results.json
+          severity: HIGH,CRITICAL
           exit-code: "0"
           ignore-unfixed: true
+        continue-on-error: true
       - name: OWASP ZAP baseline
         if: vars.QA_PAGES_URL != ''
         uses: zaproxy/action-baseline@v0.14.0
@@ -228,12 +231,20 @@ jobs:
           target: ${{ vars.QA_PAGES_URL }}
           allow_issue_writing: false
         continue-on-error: true
+      - name: Compile security evidence and enforce zero findings
+        if: always()
+        run: python testing/reporting/build_security_results.py
       - name: Upload security evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dast-security-evidence
-          path: report*
+          path: |
+            semgrep-results.json
+            results.sarif
+            trivy-results.json
+            Test Results/security-results.json
+            report*
           if-no-files-found: warn
 
   bundle-reports:
@@ -260,19 +271,7 @@ jobs:
           test -s "Test Results/Excel/Selenium_Web_Test_Report.xlsx"
           test -s "Test Results/Excel/Security_Vulnerability_Report.xlsx"
           test -s "Test Results/Excel/Baseline_Load_Test_Report.xlsx"
-          mkdir -p "Test Results/HTML"
-          cat > "Test Results/HTML/index.html" <<'HTML'
-          <!doctype html>
-          <html><head><meta charset="utf-8"><title>Fake News Detector QA Reports</title></head>
-          <body><h1>Fake News Detector — QA Report Bundle</h1>
-          <p>Only executed tests are marked PASS or FAIL. Unexecuted cases remain NOT RUN.</p>
-          <ul>
-          <li><a href="../Excel/Appium_Android_Test_Report.xlsx">Appium Android Excel</a></li>
-          <li><a href="../Excel/Selenium_Web_Test_Report.xlsx">Selenium Web Excel</a></li>
-          <li><a href="../Excel/Security_Vulnerability_Report.xlsx">Security Excel</a></li>
-          <li><a href="../Excel/Baseline_Load_Test_Report.xlsx">Load Test Excel</a></li>
-          </ul></body></html>
-          HTML
+
       - name: Create one-click ZIP
         run: cd "Test Results" && zip -qr Test-Results-Full.zip .
       - name: Upload complete Test Results folder
@@ -293,7 +292,10 @@ jobs:
             echo "| Load | ${{ needs.load-tests.result }} (manual staging run) |"
             echo "| Security | ${{ needs.dast-security-tests.result }} |"
             echo ""
-            echo "Download the fake-news-detector-qa-reports artifact for the ZIP, four Excel workbooks, and evidence."
+            echo ""
+            echo "[Download the complete Excel bundle (four workbooks + ZIP + raw evidence)](${{ steps.upload.outputs.artifact-url }})"
+            echo ""
+            echo "The HTML index is inside the artifact at HTML/index.html. Each workbook includes Overview and Tests tabs."
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
