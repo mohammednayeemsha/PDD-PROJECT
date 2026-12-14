@@ -148,15 +148,7 @@ jobs:
             npm install --global appium
             appium driver install uiautomator2
             appium --address 127.0.0.1 --port 4723 > appium.log 2>&1 &
-            APPIUM_READY=false
-            for i in $(seq 1 60); do
-              if curl -fsS http://127.0.0.1:4723/status > /dev/null; then
-                APPIUM_READY=true
-                break
-              fi
-              sleep 2
-            done
-            test "$APPIUM_READY" = true
+            APPIUM_READY=false; for i in $(seq 1 60); do if curl -fsS http://127.0.0.1:4723/status > /dev/null; then APPIUM_READY=true; break; fi; sleep 2; done; test "$APPIUM_READY" = true
             python -m pip install -r testing/appium-python/requirements.txt
             set +e
             APPIUM_URL=http://127.0.0.1:4723 APP_PACKAGE="$ANDROID_PACKAGE" APP_ACTIVITY="$ANDROID_ACTIVITY" python testing/appium-python/test_appium_e2e.py
