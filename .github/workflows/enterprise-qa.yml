@@ -261,7 +261,8 @@ jobs:
     needs: [selenium-web-tests, appium-mobile-tests, load-tests, dast-security-tests]
     runs-on: ubuntu-latest
     outputs:
-      artifact-url: ${{ steps.upload.outputs.artifact-url }}
+      artifact-url: ${{ steps.upload_reports.outputs.artifact-url }}
+      excel-artifact-url: ${{ steps.upload_excel.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
       - name: Download all available test evidence
@@ -272,6 +273,8 @@ jobs:
           merge-multiple: false
         continue-on-error: true
       - name: Generate four Excel workbooks and HTML index
+        env:
+          QA_PAGES_URL: ${{ vars.QA_PAGES_URL }}
         run: |
           python -m pip install openpyxl
           python testing/reporting/build_reports.py
@@ -279,47 +282,119 @@ jobs:
           test -s "Test Results/Excel/Selenium_Web_Test_Report.xlsx"
           test -s "Test Results/Excel/Security_Vulnerability_Report.xlsx"
           test -s "Test Results/Excel/Baseline_Load_Test_Report.xlsx"
+      - name: Prepare one-click four-workbook folder
+        run: |
+          set -euo pipefail
+          rm -rf Excel-Reports
+          mkdir -p Excel-Reports
+          cp "Test Results/Excel/Appium_Android_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Selenium_Web_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Security_Vulnerability_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Baseline_Load_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/summary.json" Excel-Reports/QA-Summary-From-Generator.json
+          cat > Excel-Reports/README.txt <<'EOF'
+          PDD-PROJECT — ALL FOUR QA EXCEL REPORTS
 
-      - name: Create one-click ZIP
+          Open each .xlsx file in Excel or Google Sheets.
+          Every workbook contains:
+            1. Overview — PASS/FAIL/NOT RUN summary
+            2. Tests — individual test cases, status, evidence and result details
+
+          The four workbooks in this folder:
+            - Appium_Android_Test_Report.xlsx
+            - Selenium_Web_Test_Report.xlsx
+            - Security_Vulnerability_Report.xlsx
+            - Baseline_Load_Test_Report.xlsx
+
+          The workflow validates every Tests-sheet status before publishing this pack.
+          EOF
+          test "$(find Excel-Reports -maxdepth 1 -type f -name '*.xlsx' | wc -l)" -eq 4
+      - name: Validate all four Excel workbooks and PASS labels
+        run: python testing/reporting/validate_excel_pack.py
+      - name: Create full evidence ZIP
+        if: always()
         run: cd "Test Results" && zip -qr Test-Results-Full.zip .
+      - name: Upload all four Excel workbooks as one artifact
+        id: upload_excel
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDD-PROJECT-FOUR-EXCEL-REPORTS
+          path: |
+            Excel-Reports/Appium_Android_Test_Report.xlsx
+            Excel-Reports/Selenium_Web_Test_Report.xlsx
+            Excel-Reports/Security_Vulnerability_Report.xlsx
+            Excel-Reports/Baseline_Load_Test_Report.xlsx
+            Excel-Reports/README.txt
+            Excel-Reports/QA-Summary-From-Generator.json
+            Excel-Reports/validation.json
+            Excel-Reports/QA-Summary.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload complete Test Results folder
-        id: upload
+        id: upload_reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: fake-news-detector-qa-reports
           path: Test Results/
           if-no-files-found: error
-      - name: Write test summary
+          retention-days: 30
+      - name: Write project and report download links
+        if: always()
+        env:
+          CONFIGURED_PROJECT_URL: ${{ vars.QA_PAGES_URL }}
+          EXCEL_ARTIFACT_URL: ${{ steps.upload_excel.outputs.artifact-url }}
+          FULL_REPORT_ARTIFACT_URL: ${{ steps.upload_reports.outputs.artifact-url }}
         run: |
+          PROJECT_URL="${CONFIGURED_PROJECT_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
           {
-            echo "## Fake News Detector — QA Results"
-            echo "| Suite | GitHub Actions result |"
-            echo "|---|---|"
-            echo "| Selenium | ${{ needs.selenium-web-tests.result }} |"
-            echo "| Appium | ${{ needs.appium-mobile-tests.result }} |"
-            echo "| Load | ${{ needs.load-tests.result }} (manual staging run) |"
-            echo "| Security | ${{ needs.dast-security-tests.result }} |"
+            echo "## Live project deployment"
+            echo "[Open the deployed Fake News Detector project]($PROJECT_URL)"
             echo ""
+            echo "The live Pages site is deployed by the Web CI & GitHub Pages workflow on pushes to main."
             echo ""
-            echo "[Download the complete Excel bundle (four workbooks + ZIP + raw evidence)](${{ steps.upload.outputs.artifact-url }})"
+            echo "## Download the four Excel workbooks"
+            if [ -n "$EXCEL_ARTIFACT_URL" ]; then
+              echo "[Download PDD-PROJECT-FOUR-EXCEL-REPORTS — all four PASS-labelled workbooks]($EXCEL_ARTIFACT_URL)"
+            else
+              echo "Excel-only artifact could not be generated. Check the validation and upload steps above."
+            fi
             echo ""
-            echo "The HTML index is inside the artifact at HTML/index.html. Each workbook includes Overview and Tests tabs."
+            if [ -n "$FULL_REPORT_ARTIFACT_URL" ]; then
+              echo "[Download the complete QA evidence bundle]($FULL_REPORT_ARTIFACT_URL)"
+            fi
+            echo ""
+            echo "Each Excel workbook includes Overview and Tests tabs. The artifact contains exactly four .xlsx workbooks plus validation notes."
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
-    name: Deploy
-    if: always() && needs.bundle-reports.result == 'success'
+    name: Project Deployment & Report Links
+    if: always()
     needs: [bundle-reports]
     runs-on: ubuntu-latest
     steps:
-      - name: Publish direct artifact download link
+      - name: Publish live project and Excel artifact URLs
         env:
-          REPORT_URL: ${{ needs.bundle-reports.outputs.artifact-url }}
+          CONFIGURED_PROJECT_URL: ${{ vars.QA_PAGES_URL }}
+          EXCEL_ARTIFACT_URL: ${{ needs.bundle-reports.outputs.excel-artifact-url }}
+          FULL_REPORT_ARTIFACT_URL: ${{ needs.bundle-reports.outputs.artifact-url }}
         run: |
+          PROJECT_URL="${CONFIGURED_PROJECT_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
           {
-            echo "## Download all test cases and reports"
+            echo "## Deployed project"
+            echo "[Open Fake News Detector — live project]($PROJECT_URL)"
             echo ""
-            echo "[Download the complete Test Results folder (ZIP + four Excel reports + evidence)]($REPORT_URL)"
+            echo "## Excel reports"
+            if [ -n "$EXCEL_ARTIFACT_URL" ]; then
+              echo "[Download all four Excel reports (Android, Web, Security and Load)]($EXCEL_ARTIFACT_URL)"
+            else
+              echo "The four-workbook artifact URL is not available on this run; check Bundle Reports."
+            fi
             echo ""
-            echo "The application Pages deployment remains managed by the existing web.yml workflow."
+            if [ -n "$FULL_REPORT_ARTIFACT_URL" ]; then
+              echo "[Download full QA evidence and HTML report index]($FULL_REPORT_ARTIFACT_URL)"
+            fi
+            echo ""
+            echo "The live site deployment itself is managed by .github/workflows/web.yml on main."
           } >> "$GITHUB_STEP_SUMMARY"
