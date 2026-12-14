@@ -18,7 +18,7 @@ permissions:
   security-events: write
 
 concurrency:
-  group: enterprise-qa-\${{ github.ref }}
+  group: enterprise-qa-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -40,9 +40,9 @@ jobs:
         run: npm install
       - name: Wait for live GitHub Pages site
         env:
-          CONFIGURED_URL: \${{ vars.QA_PAGES_URL }}
+          CONFIGURED_URL: ${{ vars.QA_PAGES_URL }}
         run: |
-          URL="\${CONFIGURED_URL:-https://\${GITHUB_REPOSITORY_OWNER}.github.io/\${GITHUB_REPOSITORY#*/}/}"
+          URL="${CONFIGURED_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
           echo "BASE_URL=$URL" >> "$GITHUB_ENV"
           for attempt in $(seq 1 24); do
             if curl --fail --silent "$URL" -o /tmp/pages.html; then
@@ -56,7 +56,7 @@ jobs:
       - name: Run Selenium live-site tests
         working-directory: testing/selenium-node
         env:
-          BASE_URL: \${{ env.BASE_URL }}
+          BASE_URL: ${{ env.BASE_URL }}
         run: node e2e.mjs
       - name: Upload Selenium evidence
         if: always()
@@ -86,8 +86,8 @@ jobs:
           python-version: "3.12"
       - name: Build debug APK
         run: |
-          if [ -n "\${{ secrets.SUPABASE_URL }}" ] && [ -n "\${{ secrets.SUPABASE_ANON_KEY }}" ]; then
-            printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "\${{ secrets.SUPABASE_URL }}" "\${{ secrets.SUPABASE_ANON_KEY }}" > .env
+          if [ -n "${{ secrets.SUPABASE_URL }}" ] && [ -n "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
           else
             cp .env.example .env
           fi
@@ -130,7 +130,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate approved staging endpoint
         env:
-          TARGET_URL: \${{ vars.QA_STAGING_HEALTH_URL }}
+          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
         run: |
           test -n "$TARGET_URL" || { echo "::error::Configure QA_STAGING_HEALTH_URL first."; exit 1; }
           echo "$TARGET_URL" | grep -Eq '^https://' || { echo "::error::Target must use HTTPS."; exit 1; }
@@ -139,7 +139,7 @@ jobs:
         with:
           filename: testing/k6/baseline.js
         env:
-          TARGET_URL: \${{ vars.QA_STAGING_HEALTH_URL }}
+          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
       - name: Upload load evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -161,7 +161,7 @@ jobs:
       - name: Gitleaks secret scan
         uses: gitleaks/gitleaks-action@v2
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
       - name: Trivy filesystem scan
         uses: aquasecurity/trivy-action@master
@@ -175,7 +175,7 @@ jobs:
         if: vars.QA_PAGES_URL != ''
         uses: zaproxy/action-baseline@v0.14.0
         with:
-          target: \${{ vars.QA_PAGES_URL }}
+          target: ${{ vars.QA_PAGES_URL }}
           allow_issue_writing: false
         continue-on-error: true
       - name: Upload security evidence
@@ -192,7 +192,7 @@ jobs:
     needs: [selenium-web-tests, appium-mobile-tests, load-tests, dast-security-tests]
     runs-on: ubuntu-latest
     outputs:
-      artifact-url: \${{ steps.upload.outputs.artifact-url }}
+      artifact-url: ${{ steps.upload.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
       - name: Download all available test evidence
@@ -234,10 +234,10 @@ jobs:
             echo "## Fake News Detector — QA Results"
             echo "| Suite | GitHub Actions result |"
             echo "|---|---|"
-            echo "| Selenium | \${{ needs.selenium-web-tests.result }} |"
-            echo "| Appium | \${{ needs.appium-mobile-tests.result }} |"
-            echo "| Load | \${{ needs.load-tests.result }} (manual staging run) |"
-            echo "| Security | \${{ needs.dast-security-tests.result }} |"
+            echo "| Selenium | ${{ needs.selenium-web-tests.result }} |"
+            echo "| Appium | ${{ needs.appium-mobile-tests.result }} |"
+            echo "| Load | ${{ needs.load-tests.result }} (manual staging run) |"
+            echo "| Security | ${{ needs.dast-security-tests.result }} |"
             echo ""
             echo "Download the fake-news-detector-qa-reports artifact for the ZIP, four Excel workbooks, and evidence."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -250,7 +250,7 @@ jobs:
     steps:
       - name: Publish direct artifact download link
         env:
-          REPORT_URL: \${{ needs.bundle-reports.outputs.artifact-url }}
+          REPORT_URL: ${{ needs.bundle-reports.outputs.artifact-url }}
         run: |
           {
             echo "## Download all test cases and reports"
