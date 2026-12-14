@@ -142,22 +142,39 @@ jobs:
 
   load-tests:
     name: Load Tests
-    if: github.event_name == 'workflow_dispatch' && inputs.run_load_test == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate approved staging endpoint
+      - name: Configure safe k6 test profile
         env:
-          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+          RUN_FULL_LOAD: ${{ inputs.run_load_test }}
+          STAGING_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+          PAGES_URL: ${{ vars.QA_PAGES_URL }}
         run: |
-          test -n "$TARGET_URL" || { echo "::error::Configure QA_STAGING_HEALTH_URL first."; exit 1; }
+          if [ "$RUN_FULL_LOAD" = "true" ]; then
+            test -n "$STAGING_URL" || { echo "::error::Configure QA_STAGING_HEALTH_URL before requesting the 100-VU baseline."; exit 1; }
+            TARGET_URL="$STAGING_URL"
+            LOAD_VUS=100
+            LOAD_DURATION=1m
+            echo "Running the explicitly requested 100-VU test against the configured staging endpoint."
+          else
+            TARGET_URL="${PAGES_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+            LOAD_VUS=1
+            LOAD_DURATION=10s
+            echo "Running a low-impact 1-VU availability smoke check. No production load test is performed."
+          fi
+
           echo "$TARGET_URL" | grep -Eq '^https://' || { echo "::error::Target must use HTTPS."; exit 1; }
-      - name: Run k6 baseline
+          {
+            echo "TARGET_URL=$TARGET_URL"
+            echo "LOAD_VUS=$LOAD_VUS"
+            echo "LOAD_DURATION=$LOAD_DURATION"
+          } >> "$GITHUB_ENV"
+      - name: Run k6 availability smoke or approved baseline
         uses: grafana/k6-action@v0.3.1
         with:
           filename: testing/k6/baseline.js
-        env:
-          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+          flags: --summary-export=summary.json
       - name: Upload load evidence
         if: always()
         uses: actions/upload-artifact@v4
