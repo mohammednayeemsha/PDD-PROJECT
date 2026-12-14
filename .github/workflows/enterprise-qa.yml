@@ -129,20 +129,41 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: aosp_atd
           arch: x86_64
-          profile: pixel_6
+          profile: pixel_2
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
           disable-animations: true
+          disable-spellchecker: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            adb install app/build/outputs/apk/debug/app-debug.apk
+            set -euo pipefail
+            mkdir -p "Test Results"
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell am force-stop "$ANDROID_PACKAGE" || true
+            adb shell am start -W -n "$ANDROID_PACKAGE/$ANDROID_ACTIVITY"
             npm install --global appium
             appium driver install uiautomator2
             appium --address 127.0.0.1 --port 4723 > appium.log 2>&1 &
-            for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4723/status && break || sleep 2; done
+            APPIUM_READY=false
+            for i in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:4723/status > /dev/null; then
+                APPIUM_READY=true
+                break
+              fi
+              sleep 2
+            done
+            test "$APPIUM_READY" = true
             python -m pip install -r testing/appium-python/requirements.txt
-            mkdir -p "Test Results"
+            set +e
             APPIUM_URL=http://127.0.0.1:4723 APP_PACKAGE="$ANDROID_PACKAGE" APP_ACTIVITY="$ANDROID_ACTIVITY" python testing/appium-python/test_appium_e2e.py
+            TEST_EXIT=$?
+            set -e
+            adb logcat -d -s AndroidRuntime:E ActivityManager:E > "Test Results/android-runtime.log" || true
+            exit "$TEST_EXIT"
       - name: Upload Appium and APK evidence
         if: always()
         uses: actions/upload-artifact@v4
