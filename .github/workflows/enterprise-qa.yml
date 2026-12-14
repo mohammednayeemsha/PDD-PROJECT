@@ -1,0 +1,250 @@
+name: Enterprise QA CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master, "qa/**"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run_load_test:
+        description: "Run 100-VU/1-minute load test against QA_STAGING_HEALTH_URL"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  security-events: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: enterprise-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_PACKAGE: com.aistudio.fakenewsdetector.vtxqkr
+  ANDROID_ACTIVITY: com.example.MainActivity
+
+jobs:
+  selenium-web-tests:
+    name: Selenium Web Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@v1
+      - name: Install Selenium runner
+        working-directory: testing/selenium-node
+        run: npm install
+      - name: Wait for live GitHub Pages deployment
+        env:
+          BASE_URL: ${{ vars.QA_PAGES_URL }}
+        run: |
+          URL="${BASE_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+          echo "BASE_URL=$URL" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 24); do
+            if curl --fail --silent --show-error "$URL" -o /tmp/pages.html; then
+              echo "Live Pages URL is responding: $URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::GitHub Pages site was not reachable. Set repository variable QA_PAGES_URL if using a custom URL."
+          exit 1
+      - name: Run Selenium live-site E2E
+        working-directory: testing/selenium-node
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+        run: node e2e.mjs
+      - name: Upload Selenium evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-web-evidence
+          path: |
+            Test Results/selenium-results.json
+            Test Results/Screenshots/
+            Test Results/Logs/
+          if-no-files-found: warn
+
+  appium-mobile-tests:
+    name: Appium Mobile Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build debug APK
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
+          ./gradlew :app:assembleDebug --stacktrace
+      - name: Start Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            adb install app/build/outputs/apk/debug/app-debug.apk
+            npm install --global appium
+            appium driver install uiautomator2
+            appium --address 127.0.0.1 --port 4723 > /tmp/appium.log 2>&1 &
+            for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4723/status && break || sleep 2; done
+            python -m pip install -r testing/appium-python/requirements.txt
+            APPIUM_URL=http://127.0.0.1:4723 APP_PACKAGE="$ANDROID_PACKAGE" APP_ACTIVITY="$ANDROID_ACTIVITY" python -m unittest discover -s testing/appium-python -p 'test_*.py' -v
+      - name: Upload Appium and Android test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-android-evidence
+          path: |
+            app/build/reports/
+            app/build/outputs/apk/debug/app-debug.apk
+            /tmp/appium.log
+          if-no-files-found: warn
+
+  load-tests:
+    name: Load Tests
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.run_load_test == true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require explicitly configured QA staging endpoint
+        env:
+          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+        run: |
+          test -n "$TARGET_URL" || { echo "::error::Set QA_STAGING_HEALTH_URL to an approved staging health endpoint."; exit 1; }
+          echo "$TARGET_URL" | grep -Eq '^https://' || { echo "::error::Target must use HTTPS."; exit 1; }
+      - name: Run 100 virtual users for one minute
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: testing/k6/baseline.js
+        env:
+          TARGET_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+      - name: Upload k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-load-test-evidence
+          path: summary.json
+          if-no-files-found: warn
+
+  dast-security-tests:
+    name: DAST Security Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep SAST
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: p/security-audit
+        continue-on-error: true
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+      - name: Trivy filesystem and dependency scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          exit-code: "0"
+          ignore-unfixed: true
+      - name: OWASP ZAP baseline against configured live Pages site
+        if: vars.QA_PAGES_URL != ''
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ vars.QA_PAGES_URL }}
+          allow_issue_writing: false
+        continue-on-error: true
+      - name: Upload security scan output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-security-evidence
+          path: report*
+          if-no-files-found: warn
+
+  bundle-reports:
+    name: Bundle Reports
+    if: always()
+    needs: [selenium-web-tests, appium-mobile-tests, load-tests, dast-security-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download available test evidence
+        uses: actions/download-artifact@v4
+        with:
+          path: Test Results/Evidence
+          pattern: "*-evidence"
+          merge-multiple: false
+        continue-on-error: true
+      - name: Generate four Excel workbooks and HTML index
+        run: |
+          python -m pip install openpyxl
+          python testing/reporting/build_reports.py
+          mkdir -p "Test Results/HTML"
+          cat > "Test Results/HTML/index.html" <<'HTML'
+          <!doctype html><html><head><meta charset="utf-8"><title>Fake News Detector QA Reports</title></head><body>
+          <h1>Fake News Detector — QA Report Bundle</h1>
+          <p>Workflow: ${{ github.run_id }} | Commit: ${{ github.sha }}</p>
+          <p>Test catalogue cases are planned coverage; only executed runner results are actual PASS/FAIL evidence.</p>
+          <ul>
+          <li><a href="../Excel/Appium_Android_Test_Report.xlsx">Appium Android Excel</a></li>
+          <li><a href="../Excel/Selenium_Web_Test_Report.xlsx">Selenium Web Excel</a></li>
+          <li><a href="../Excel/Security_Vulnerability_Report.xlsx">Security Excel</a></li>
+          <li><a href="../Excel/Baseline_Load_Test_Report.xlsx">Load Test Excel</a></li>
+          </ul></body></html>
+          HTML
+      - name: Upload complete QA report bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fake-news-detector-qa-reports
+          path: Test Results/
+          if-no-files-found: error
+      - name: Write GitHub Actions summary
+        run: |
+          {
+            echo "## Fake News Detector — Enterprise QA"
+            echo ""
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Selenium Web Tests | ${{ needs.selenium-web-tests.result }} |"
+            echo "| Appium Mobile Tests | ${{ needs.appium-mobile-tests.result }} |"
+            echo "| Load Tests | ${{ needs.load-tests.result }} (manual staging-only run) |"
+            echo "| DAST Security Tests | ${{ needs.dast-security-tests.result }} |"
+            echo ""
+            echo "Download **fake-news-detector-qa-reports** from workflow artifacts for the Excel reports and evidence."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy
+    needs: bundle-reports
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - name: Explain report deployment boundary
+        run: |
+          echo "Application deployment remains owned by .github/workflows/web.yml."
+          echo "QA report bundle is attached as a workflow artifact to avoid replacing the live application Pages site."
