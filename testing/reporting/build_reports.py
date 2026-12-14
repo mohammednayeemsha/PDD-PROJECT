@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -264,6 +265,7 @@ link_items = "".join(
     f"<li><a href='../{path}'>{html.escape(suite)} Excel report</a></li>"
     for suite, path in links
 )
+project_url = os.environ.get("QA_PAGES_URL") or "https://mohammednayeemsha.github.io/PDD-PROJECT/"
 index_html = f"""<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -277,6 +279,7 @@ a{{color:#1d4ed8}}
 <body>
 <h1>Fake News Detector — QA report bundle</h1>
 <p>Each workbook contains an Overview sheet and an individual Tests sheet. PASS/FAIL is derived from test evidence and measured thresholds; missing evidence is NOT RUN.</p>
+<p><a href="{html.escape(project_url, quote=True)}">Open the deployed Fake News Detector project</a></p>
 <table><thead><tr><th>Suite</th><th>Passed</th><th>Failed</th><th>Not run</th><th>Workbook</th></tr></thead>
 <tbody>{table_rows}</tbody></table>
 <h2>Open a workbook</h2><ul>{link_items}</ul>
