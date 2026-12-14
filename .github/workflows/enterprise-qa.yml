@@ -61,15 +61,19 @@ jobs:
         env:
           BASE_URL: ${{ env.BASE_URL }}
         run: node e2e.mjs
+      - name: Show Selenium result file location
+        if: always()
+        run: |
+          find . -maxdepth 5 -type f \\( -name 'selenium-results.json' -o -name '*.png' -o -name 'selenium.log' \\) -print
       - name: Upload Selenium evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: selenium-web-evidence
           path: |
-            Test Results/selenium-results.json
-            Test Results/Screenshots/
-            Test Results/Logs/
+            **/Test Results/selenium-results.json
+            **/Test Results/Screenshots/**
+            **/Test Results/Logs/**
           if-no-files-found: warn
 
   appium-mobile-tests:
