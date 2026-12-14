@@ -1,0 +1,11 @@
+{
+  "name": "pdd-project-selenium-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node e2e.mjs"
+  },
+  "dependencies": {
+    "selenium-webdriver": "^4.29.0"
+  }
+}
