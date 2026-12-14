@@ -23,12 +23,16 @@ class AndroidSmoke(unittest.TestCase):
             "APP_PACKAGE", "com.aistudio.fakenewsdetector.vtxqkr"
         )
         options.app_activity = os.getenv("APP_ACTIVITY", "com.example.MainActivity")
+        options.app_wait_activity = "*"
+        options.app_wait_duration = 60000
+        options.new_command_timeout = 120
 
         cls.driver = webdriver.Remote(
             os.getenv("APPIUM_URL", "http://127.0.0.1:4723"),
             options=options,
         )
-        cls.driver.implicitly_wait(3)
+        cls.driver.implicitly_wait(1)
+        cls.wait_for_app_shell(timeout=90)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -36,7 +40,25 @@ class AndroidSmoke(unittest.TestCase):
         if driver is not None:
             driver.quit()
 
-    def wait_for_text(self, text: str, timeout: int = 40):
+    @classmethod
+    def wait_for_app_shell(cls, timeout: int = 90) -> None:
+        """Wait once for Compose navigation to be present before individual tests."""
+        deadline = time.time() + timeout
+        last_source = ""
+        while time.time() < deadline:
+            try:
+                last_source = cls.driver.page_source
+                if "Home" in last_source and "Assistant" in last_source:
+                    return
+            except Exception:
+                pass
+            time.sleep(1)
+        raise RuntimeError(
+            f"Android app shell did not become ready within {timeout}s. "
+            f"Last UI snapshot: {last_source[:2500]}"
+        )
+
+    def wait_for_text(self, text: str, timeout: int = 15):
         deadline = time.time() + timeout
         while time.time() < deadline:
             elements = self.driver.find_elements(
@@ -86,8 +108,7 @@ class AndroidSmoke(unittest.TestCase):
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AndroidSmoke)
-    # Keep stable references before TestSuite.run(), which may clean up its
-    # internal case list as each test finishes.
+    # Retain test references before TestSuite.run() clears its internal list.
     test_cases = list(suite)
 
     result = unittest.TextTestRunner(verbosity=2).run(suite)
@@ -99,6 +120,7 @@ if __name__ == "__main__":
     skipped = {
         test.id()
         for test, _ in result.skipped
+        if callable(getattr(test, "id", None))
     }
 
     output_dir = Path("Test Results")
@@ -110,8 +132,6 @@ if __name__ == "__main__":
         elif test.id() in skipped:
             status = "SKIPPED"
         elif result.testsRun == 0:
-            # For example, setUpClass could not start Appium. Do not report
-            # tests as passing when no individual test actually ran.
             status = "NOT RUN"
         else:
             status = "PASS"
