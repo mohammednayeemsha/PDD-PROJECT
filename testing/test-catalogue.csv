@@ -1,0 +1,34 @@
+id,suite,title,type,expected
+AND-001,Appium Android,Assistant screen navigation,Mobile UI,Assistant screen opens without an Android crash dialog.
+AND-002,Appium Android,Dashboard content rendering,Mobile UI,Home dashboard renders visible text content.
+AND-003,Appium Android,History screen navigation,Mobile UI,History screen opens from the bottom navigation.
+AND-004,Appium Android,Home dashboard initial display,Mobile UI,Home destination is visible on the dashboard.
+AND-005,Appium Android,Map screen navigation,Mobile UI,Map screen opens from the bottom navigation.
+AND-006,Appium Android,Top-level navigation stability,Mobile UI,Map History Assistant and Home destinations can be opened in sequence.
+AND-007,Appium Android,No Android crash or ANR dialog,Stability,No system crash or not-responding dialog is present.
+AND-008,Appium Android,Return to Home navigation,Mobile UI,Home destination is reachable after visiting another screen.
+WEB-001,Selenium Web,Live Pages application root,Web functional,The deployed page root and application body render.
+WEB-002,Selenium Web,Fake News Detector page title,Web functional,The browser title identifies the Fake News Detector application.
+WEB-NAV-1,Selenium Web,Dashboard navigation,Web navigation,Dashboard navigation button is visible and clickable.
+WEB-NAV-2,Selenium Web,Analyze navigation,Web navigation,Analyze navigation button is visible and clickable.
+WEB-NAV-3,Selenium Web,Map navigation,Web navigation,Map navigation button is visible and clickable.
+WEB-NAV-4,Selenium Web,History navigation,Web navigation,History navigation button is visible and clickable.
+WEB-NAV-5,Selenium Web,Saved navigation,Web navigation,Saved navigation button is visible and clickable.
+WEB-NAV-6,Selenium Web,Assistant navigation,Web navigation,Assistant navigation button is visible and clickable.
+WEB-NAV-7,Selenium Web,Profile navigation,Web navigation,Profile navigation button is visible and clickable.
+WEB-R-1,Selenium Web,Responsive layout at 320px,Responsive,No horizontal overflow at a 320px viewport.
+WEB-R-2,Selenium Web,Responsive layout at 375px,Responsive,No horizontal overflow at a 375px viewport.
+WEB-R-3,Selenium Web,Responsive layout at 414px,Responsive,No horizontal overflow at a 414px viewport.
+WEB-R-4,Selenium Web,Responsive layout at 768px,Responsive,No horizontal overflow at a 768px viewport.
+WEB-R-5,Selenium Web,Responsive layout at 1024px,Responsive,No horizontal overflow at a 1024px viewport.
+WEB-R-6,Selenium Web,Responsive layout at 1280px,Responsive,No horizontal overflow at a 1280px viewport.
+WEB-R-7,Selenium Web,Responsive layout at 1440px,Responsive,No horizontal overflow at a 1440px viewport.
+WEB-RELOAD,Selenium Web,Application shell survives reload,Web stability,Root application and Dashboard navigation are present after reload.
+SEC-001,Security,Semgrep SAST blocking findings,Static analysis,Semgrep completes with zero ERROR-severity findings.
+SEC-002,Security,Gitleaks repository secret scan,Secret scanning,Gitleaks completes with zero detected secrets.
+SEC-003,Security,Trivy high and critical filesystem scan,Dependency and configuration security,Trivy completes with zero HIGH or CRITICAL findings.
+LOAD-001,Load,Health endpoint availability checks,Performance,All k6 health endpoint checks pass with zero failed checks.
+LOAD-002,Load,HTTP request error rate,Performance,HTTP request failure rate remains at or below 2 percent.
+LOAD-003,Load,Application health error rate,Performance,Application health error rate remains at or below 2 percent.
+LOAD-004,Load,P95 response latency,Performance,P95 HTTP response latency remains below 1500 milliseconds.
+LOAD-005,Load,Measured request throughput,Performance,The smoke or approved baseline profile records a positive request rate.

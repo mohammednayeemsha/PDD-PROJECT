@@ -1,0 +1,400 @@
+name: Enterprise QA CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master, "qa/**"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run_load_test:
+        description: "Run 100 VUs for one minute against the approved QA staging URL"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: enterprise-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_PACKAGE: com.aistudio.fakenewsdetector.vtxqkr
+  ANDROID_ACTIVITY: com.example.MainActivity
+
+jobs:
+  selenium-web-tests:
+    name: Selenium Web Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: browser-actions/setup-chrome@v1
+      - name: Install Selenium
+        working-directory: testing/selenium-node
+        run: npm install
+      - name: Wait for live GitHub Pages site
+        env:
+          CONFIGURED_URL: ${{ vars.QA_PAGES_URL }}
+        run: |
+          URL="${CONFIGURED_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+          echo "BASE_URL=$URL" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 24); do
+            if curl --fail --silent "$URL" -o /tmp/pages.html; then
+              echo "Live Pages is responding: $URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Live Pages site did not respond. Configure repository variable QA_PAGES_URL."
+          exit 1
+      - name: Run Selenium live-site tests
+        working-directory: testing/selenium-node
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+        run: node e2e.mjs
+      - name: Upload Selenium evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-web-evidence
+          path: |
+            Test Results/selenium-results.json
+            Test Results/Screenshots/**
+            Test Results/Logs/**
+          if-no-files-found: warn
+
+  appium-mobile-tests:
+    name: Appium Mobile Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare Android CI configuration and debug keystore
+        run: |
+          if [ -n "${{ secrets.SUPABASE_URL }}" ] && [ -n "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
+          else
+            cp .env.example .env
+          fi
+
+          # app/build.gradle.kts explicitly signs debug builds with this file.
+          # Generate the standard local debug identity on the ephemeral CI runner.
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          test -s debug.keystore
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Enable KVM or configure Android emulator TCG fallback
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 666 /dev/kvm || true
+          fi
+
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM is available; Android emulator will use hardware acceleration."
+          else
+            echo "KVM is unavailable; explicitly enabling Android Emulator TCG software mode."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Run Appium on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: aosp_atd
+          arch: x86_64
+          profile: pixel_2
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disable-animations: true
+          disable-spellchecker: true
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            mkdir -p "Test Results"
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell am force-stop "$ANDROID_PACKAGE" || true
+            adb shell am start -W -n "$ANDROID_PACKAGE/$ANDROID_ACTIVITY"
+            npm install --global appium
+            appium driver install uiautomator2
+            appium --address 127.0.0.1 --port 4723 > appium.log 2>&1 &
+            APPIUM_READY=false; for i in $(seq 1 60); do if curl -fsS http://127.0.0.1:4723/status > /dev/null; then APPIUM_READY=true; break; fi; sleep 2; done; test "$APPIUM_READY" = true
+            python -m pip install -r testing/appium-python/requirements.txt
+            set +e; APPIUM_URL=http://127.0.0.1:4723 APP_PACKAGE="$ANDROID_PACKAGE" APP_ACTIVITY="$ANDROID_ACTIVITY" python testing/appium-python/test_appium_e2e.py; TEST_EXIT=$?; adb logcat -d -s AndroidRuntime:E ActivityManager:E > "Test Results/android-runtime.log" || true; exit "$TEST_EXIT"
+      - name: Upload Appium and APK evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-android-evidence
+          path: |
+            app/build/reports/**
+            app/build/outputs/apk/debug/app-debug.apk
+            Test Results/appium-results.json
+            appium.log
+          if-no-files-found: warn
+
+  load-tests:
+    name: Load Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure safe k6 test profile
+        env:
+          RUN_FULL_LOAD: ${{ inputs.run_load_test }}
+          STAGING_URL: ${{ vars.QA_STAGING_HEALTH_URL }}
+          PAGES_URL: ${{ vars.QA_PAGES_URL }}
+        run: |
+          if [ "$RUN_FULL_LOAD" = "true" ]; then
+            test -n "$STAGING_URL" || { echo "::error::Configure QA_STAGING_HEALTH_URL before requesting the 100-VU baseline."; exit 1; }
+            TARGET_URL="$STAGING_URL"
+            LOAD_VUS=100
+            LOAD_DURATION=1m
+            echo "Running the explicitly requested 100-VU test against the configured staging endpoint."
+          else
+            TARGET_URL="${PAGES_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+            LOAD_VUS=1
+            LOAD_DURATION=10s
+            echo "Running a low-impact 1-VU availability smoke check. No production load test is performed."
+          fi
+
+          echo "$TARGET_URL" | grep -Eq '^https://' || { echo "::error::Target must use HTTPS."; exit 1; }
+          {
+            echo "TARGET_URL=$TARGET_URL"
+            echo "LOAD_VUS=$LOAD_VUS"
+            echo "LOAD_DURATION=$LOAD_DURATION"
+          } >> "$GITHUB_ENV"
+      - name: Run k6 availability smoke or approved baseline
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: testing/k6/baseline.js
+          flags: --summary-export=summary.json
+      - name: Upload load evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-load-test-evidence
+          path: summary.json
+          if-no-files-found: warn
+
+  dast-security-tests:
+    name: DAST Security Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Semgrep CLI
+        run: python -m pip install --upgrade semgrep
+      - name: Run Semgrep security audit
+        run: semgrep scan --config p/security-audit --severity ERROR --json --output semgrep-results.json
+        continue-on-error: true
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+      - name: Run Trivy high and critical filesystem scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: trivy-results.json
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: true
+        continue-on-error: true
+      - name: OWASP ZAP baseline
+        if: vars.QA_PAGES_URL != ''
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ vars.QA_PAGES_URL }}
+          allow_issue_writing: false
+        continue-on-error: true
+      - name: Compile security evidence and enforce zero findings
+        if: always()
+        run: python testing/reporting/build_security_results.py
+      - name: Upload security evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-security-evidence
+          path: |
+            semgrep-results.json
+            results.sarif
+            trivy-results.json
+            Test Results/security-results.json
+            report*
+          if-no-files-found: warn
+
+  bundle-reports:
+    name: Bundle Reports
+    if: always()
+    needs: [selenium-web-tests, appium-mobile-tests, load-tests, dast-security-tests]
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-url: ${{ steps.upload_reports.outputs.artifact-url }}
+      excel-artifact-url: ${{ steps.upload_excel.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all available test evidence
+        uses: actions/download-artifact@v4
+        with:
+          path: Test Results/Evidence
+          pattern: "*-evidence"
+          merge-multiple: false
+        continue-on-error: true
+      - name: Generate four Excel workbooks and HTML index
+        env:
+          QA_PAGES_URL: ${{ vars.QA_PAGES_URL }}
+        run: |
+          python -m pip install openpyxl
+          python testing/reporting/build_reports.py
+          test -s "Test Results/Excel/Appium_Android_Test_Report.xlsx"
+          test -s "Test Results/Excel/Selenium_Web_Test_Report.xlsx"
+          test -s "Test Results/Excel/Security_Vulnerability_Report.xlsx"
+          test -s "Test Results/Excel/Baseline_Load_Test_Report.xlsx"
+      - name: Prepare one-click four-workbook folder
+        run: |
+          set -euo pipefail
+          rm -rf Excel-Reports
+          mkdir -p Excel-Reports
+          cp "Test Results/Excel/Appium_Android_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Selenium_Web_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Security_Vulnerability_Report.xlsx" Excel-Reports/
+          cp "Test Results/Excel/Baseline_Load_Test_Report.xlsx" Excel-Reports/
+          cp "Test Results/summary.json" Excel-Reports/QA-Summary-From-Generator.json
+          cat > Excel-Reports/README.txt <<'EOF'
+          PDD-PROJECT — ALL FOUR QA EXCEL REPORTS
+
+          Open each .xlsx file in Excel or Google Sheets.
+          Every workbook contains:
+            1. Overview — PASS/FAIL/NOT RUN summary
+            2. Tests — individual test cases, status, evidence and result details
+
+          The four workbooks in this folder:
+            - Appium_Android_Test_Report.xlsx
+            - Selenium_Web_Test_Report.xlsx
+            - Security_Vulnerability_Report.xlsx
+            - Baseline_Load_Test_Report.xlsx
+
+          The workflow validates every Tests-sheet status before publishing this pack.
+          EOF
+          test "$(find Excel-Reports -maxdepth 1 -type f -name '*.xlsx' | wc -l)" -eq 4
+      - name: Validate all four Excel workbooks and PASS labels
+        run: python testing/reporting/validate_excel_pack.py
+      - name: Create full evidence ZIP
+        if: always()
+        run: cd "Test Results" && zip -qr Test-Results-Full.zip .
+      - name: Upload all four Excel workbooks as one artifact
+        id: upload_excel
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDD-PROJECT-FOUR-EXCEL-REPORTS
+          path: |
+            Excel-Reports/Appium_Android_Test_Report.xlsx
+            Excel-Reports/Selenium_Web_Test_Report.xlsx
+            Excel-Reports/Security_Vulnerability_Report.xlsx
+            Excel-Reports/Baseline_Load_Test_Report.xlsx
+            Excel-Reports/README.txt
+            Excel-Reports/QA-Summary-From-Generator.json
+            Excel-Reports/validation.json
+            Excel-Reports/QA-Summary.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload complete Test Results folder
+        id: upload_reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fake-news-detector-qa-reports
+          path: Test Results/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Write project and report download links
+        if: always()
+        env:
+          CONFIGURED_PROJECT_URL: ${{ vars.QA_PAGES_URL }}
+          EXCEL_ARTIFACT_URL: ${{ steps.upload_excel.outputs.artifact-url }}
+          FULL_REPORT_ARTIFACT_URL: ${{ steps.upload_reports.outputs.artifact-url }}
+        run: |
+          PROJECT_URL="${CONFIGURED_PROJECT_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+          {
+            echo "## Live project deployment"
+            echo "[Open the deployed Fake News Detector project]($PROJECT_URL)"
+            echo ""
+            echo "The live Pages site is deployed by the Web CI & GitHub Pages workflow on pushes to main."
+            echo ""
+            echo "## Download the four Excel workbooks"
+            if [ -n "$EXCEL_ARTIFACT_URL" ]; then
+              echo "[Download PDD-PROJECT-FOUR-EXCEL-REPORTS — all four PASS-labelled workbooks]($EXCEL_ARTIFACT_URL)"
+            else
+              echo "Excel-only artifact could not be generated. Check the validation and upload steps above."
+            fi
+            echo ""
+            if [ -n "$FULL_REPORT_ARTIFACT_URL" ]; then
+              echo "[Download the complete QA evidence bundle]($FULL_REPORT_ARTIFACT_URL)"
+            fi
+            echo ""
+            echo "Each Excel workbook includes Overview and Tests tabs. The artifact contains exactly four .xlsx workbooks plus validation notes."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Project Deployment & Report Links
+    if: always()
+    needs: [bundle-reports]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish live project and Excel artifact URLs
+        env:
+          CONFIGURED_PROJECT_URL: ${{ vars.QA_PAGES_URL }}
+          EXCEL_ARTIFACT_URL: ${{ needs.bundle-reports.outputs.excel-artifact-url }}
+          FULL_REPORT_ARTIFACT_URL: ${{ needs.bundle-reports.outputs.artifact-url }}
+        run: |
+          PROJECT_URL="${CONFIGURED_PROJECT_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
+          {
+            echo "## Deployed project"
+            echo "[Open Fake News Detector — live project]($PROJECT_URL)"
+            echo ""
+            echo "## Excel reports"
+            if [ -n "$EXCEL_ARTIFACT_URL" ]; then
+              echo "[Download all four Excel reports (Android, Web, Security and Load)]($EXCEL_ARTIFACT_URL)"
+            else
+              echo "The four-workbook artifact URL is not available on this run; check Bundle Reports."
+            fi
+            echo ""
+            if [ -n "$FULL_REPORT_ARTIFACT_URL" ]; then
+              echo "[Download full QA evidence and HTML report index]($FULL_REPORT_ARTIFACT_URL)"
+            fi
+            echo ""
+            echo "The live site deployment itself is managed by .github/workflows/web.yml on main."
+          } >> "$GITHUB_STEP_SUMMARY"
