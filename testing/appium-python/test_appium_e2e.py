@@ -27,4 +27,17 @@ class AndroidSmoke(unittest.TestCase):
  def test_no_crash_dialog(self):
   s=self.d.page_source.lower();self.assertNotIn("keeps stopping",s);self.assertNotIn("isn't responding",s)
  def test_dashboard_content(self):self.wait("Home");self.assertTrue(self.d.find_elements(AppiumBy.CLASS_NAME,"android.widget.TextView"))
-if __name__=="__main__":unittest.main(verbosity=2)
+if __name__=="__main__":
+ suite=unittest.defaultTestLoader.loadTestsFromTestCase(AndroidSmoke)
+ result=unittest.TextTestRunner(verbosity=2).run(suite)
+ import json
+ failed={t.id() for t,_ in result.failures+result.errors}
+ skipped={t.id() for t,_ in result.skipped}
+ rows=[]
+ for i,t in enumerate(suite,1):
+  key=t.id()
+  rows.append({"id":f"AND-{i:03d}","name":key.rsplit(".",1)[-1],"status":"FAIL" if key in failed else "SKIPPED" if key in skipped else "PASS"})
+ import pathlib
+ p=pathlib.Path("Test Results");p.mkdir(parents=True,exist_ok=True)
+ (p/"appium-results.json").write_text(json.dumps(rows,indent=2))
+ if not result.wasSuccessful(): raise SystemExit(1)
