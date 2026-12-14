@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: enterprise-qa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   ANDROID_PACKAGE: com.aistudio.fakenewsdetector.vtxqkr
@@ -84,14 +84,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build debug APK
+      - name: Prepare Android CI configuration and debug keystore
         run: |
           if [ -n "${{ secrets.SUPABASE_URL }}" ] && [ -n "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
             printf 'SUPABASE_URL=%s\nSUPABASE_ANON_KEY=%s\n' "${{ secrets.SUPABASE_URL }}" "${{ secrets.SUPABASE_ANON_KEY }}" > .env
           else
             cp .env.example .env
           fi
-          ./gradlew :app:assembleDebug --stacktrace
+
+          # app/build.gradle.kts explicitly signs debug builds with this file.
+          # Generate the standard local debug identity on the ephemeral CI runner.
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          test -s debug.keystore
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
       - name: Run Appium on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -206,6 +224,10 @@ jobs:
         run: |
           python -m pip install openpyxl
           python testing/reporting/build_reports.py
+          test -s "Test Results/Excel/Appium_Android_Test_Report.xlsx"
+          test -s "Test Results/Excel/Selenium_Web_Test_Report.xlsx"
+          test -s "Test Results/Excel/Security_Vulnerability_Report.xlsx"
+          test -s "Test Results/Excel/Baseline_Load_Test_Report.xlsx"
           mkdir -p "Test Results/HTML"
           cat > "Test Results/HTML/index.html" <<'HTML'
           <!doctype html>
