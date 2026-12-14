@@ -1,8 +1,10 @@
 # Enterprise QA automation
 
-The Actions workflow mirrors the requested diagram: Selenium Web Tests, Appium Mobile Tests, optional Load Tests, and DAST Security Tests run in parallel; Bundle Reports collects evidence and generates four Excel workbooks. The production Pages deployment remains owned by the existing web workflow.
+The Enterprise QA workflow runs four suites in parallel: Selenium Web, Appium Android, Load, and DAST Security. The Bundle Reports job collects available evidence and generates four Excel workbooks plus a one-click ZIP in the `fake-news-detector-qa-reports` workflow artifact.
 
-Set repository variable QA_PAGES_URL to the exact live GitHub Pages URL. Set QA_STAGING_HEALTH_URL to an approved HTTPS staging health endpoint before manually enabling load testing. Never use a production endpoint for the 100-VU load test without explicit approval.
+Every push and pull request runs a low-impact k6 availability smoke check (1 virtual user for 10 seconds) against the configured Pages URL or the repository's GitHub Pages URL. To run the full 100-virtual-user, one-minute baseline, manually dispatch the workflow with `run_load_test=true` and configure `QA_STAGING_HEALTH_URL` as an approved HTTPS staging health endpoint first. The workflow will not send a 100-VU test to production by default.
+
+Set repository variable `QA_PAGES_URL` to the exact live GitHub Pages URL when it differs from the default. Set `QA_STAGING_HEALTH_URL` only to an approved HTTPS staging health endpoint before requesting the full load test.
 
 Current executable coverage is a smoke-test subset; the 261-case catalogue is planned coverage, not 261 executed automated tests. Excel statuses remain NOT RUN unless actual test results are captured. Add stable Compose test tags, web data-testid attributes, and test fixtures before expanding coverage.
 
