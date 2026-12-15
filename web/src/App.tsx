@@ -47,7 +47,7 @@ import {
 } from "./components/DetailMapHistoryAdmin";
 
 const DEFAULT_PREFS: WebPreferences = {
-  theme: "dark",
+  theme: "light",
   defaultRegion: "North America",
   showMlBreakdown: true,
   autoSaveAnalyses: true,
@@ -242,6 +242,36 @@ export default function App() {
 
       <main className="flex-1 overflow-y-auto px-4 pb-24 pt-6 md:px-8 md:pb-8">
         <div className="mx-auto max-w-6xl">
+          <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-navy-800">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-700 dark:text-cyanTech">
+                Research workspace
+              </p>
+              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                {({
+                  dashboard: "Overview",
+                  "analyze-text": "Text analysis",
+                  "analyze-url": "URL analysis",
+                  "analyze-image": "Image analysis",
+                  results: "Analysis report",
+                  explanation: "Credibility explanation",
+                  evidence: "Evidence & sources",
+                  map: "Regional detection map",
+                  history: "Analysis history",
+                  saved: "Saved reports",
+                  assistant: "AI fact-check assistant",
+                  settings: "Profile & preferences",
+                } as Record<string, string>)[route] || "Workspace"}
+              </h1>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Evidence-led news verification and research tools
+              </p>
+            </div>
+            <div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              {isSupabaseConfigured ? "Backend configured" : "Local workspace"}
+            </div>
+          </header>
           {route === "dashboard" && (
             <HomeDashboardView
               isConfigured={isSupabaseConfigured}
