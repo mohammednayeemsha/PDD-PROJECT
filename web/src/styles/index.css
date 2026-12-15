@@ -37,3 +37,26 @@
 .animate-pulse-ring {
   animation: pulseRing 2.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
 }
+
+/* Polished, accessible application surfaces */
+:root {
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+html.dark { color-scheme: dark; }
+body { min-width: 320px; margin: 0; background: #f8fafc; }
+button, input, textarea, select { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+::selection { background: rgba(6, 182, 212, 0.2); }
+:focus-visible { outline: 3px solid rgba(6, 182, 212, 0.55); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
